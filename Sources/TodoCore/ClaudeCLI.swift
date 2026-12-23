@@ -28,11 +28,7 @@ public struct ClaudeCLI: Rewriter {
 
     public func rewrite(_ request: RewriteRequest) async throws -> Rewrite {
         let input = Data(RewritePrompt.user(request).utf8)
-        let output = try await withCheckedThrowingContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async {
-                continuation.resume(with: Result { try run(input: input) })
-            }
-        }
+        let output = try await Program.inBackground { try run(input: input) }
         return try Self.parse(output)
     }
 
@@ -42,40 +38,23 @@ public struct ClaudeCLI: Rewriter {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
 
-        // Files rather than pipes: no deadlock on large output and no SIGPIPE if claude exits early.
-        let inputFile = folder.appendingPathComponent("in"), outputFile = folder.appendingPathComponent("out")
-        let work = folder.appendingPathComponent("work", isDirectory: true)
-        try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
-        try input.write(to: inputFile)
-        try Data().write(to: outputFile)
-
-        let process = Process()
-        process.executableURL = executable
-        process.currentDirectoryURL = work
-        process.arguments = [
+        let arguments = [
             "-p", "--model", Self.model, "--output-format", "json",
             "--tools", "", "--strict-mcp-config", "--setting-sources", "", "--no-session-persistence",
             "--system-prompt", RewritePrompt.system, "--json-schema", RewritePrompt.schema,
         ]
         // A minimal environment keeps API keys out, so usage stays on the Claude login.
-        process.environment = [
+        let environment = [
             "HOME": NSHomeDirectory(), "USER": NSUserName(),
             "PATH": "\(executable.deletingLastPathComponent().path):/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
         ]
-        process.standardInput = try FileHandle(forReadingFrom: inputFile)
-        process.standardOutput = try FileHandle(forWritingTo: outputFile)
-        process.standardError = FileHandle.nullDevice
-
-        let finished = DispatchSemaphore(value: 0)
-        process.terminationHandler = { _ in finished.signal() }
-        do { try process.run() } catch { throw RewriteError("Couldn't start Claude Code. Check its location in Settings.") }
-
-        if finished.wait(timeout: .now() + timeout) == .timedOut {
-            process.terminate()
-            if finished.wait(timeout: .now() + 2) == .timedOut { kill(process.processIdentifier, SIGKILL) }
+        do {
+            return try Program.run(executable, arguments, in: folder, environment: environment, input: input, timeout: timeout).output
+        } catch is Program.TimedOut {
             throw RewriteError("Claude took too long. Check your connection and try again.")
+        } catch {
+            throw RewriteError("Couldn't start Claude Code. Check its location in Settings.")
         }
-        return try Data(contentsOf: outputFile)
     }
 
     static func parse(_ data: Data) throws -> Rewrite {

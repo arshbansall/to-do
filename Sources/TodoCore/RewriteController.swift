@@ -6,6 +6,8 @@ import Observation
 public final class RewriteController {
     public private(set) var working: Set<UUID> = []
     public private(set) var errors: [UUID: String] = [:]
+    /// Set when a rewrite worked but the attachment couldn't be read.
+    public private(set) var notices: [UUID: String] = [:]
     public private(set) var isRewritingAll = false
 
     private let makeRewriter: @MainActor () throws -> any Rewriter
@@ -14,7 +16,10 @@ public final class RewriteController {
         self.makeRewriter = makeRewriter
     }
 
-    public func clearError(for item: TodoItem) { errors[item.id] = nil }
+    public func clearError(for item: TodoItem) {
+        errors[item.id] = nil
+        notices[item.id] = nil
+    }
 
     public func rewrite(_ item: TodoItem) async {
         guard item.modelContext != nil, !item.isDone else { return }
@@ -22,10 +27,17 @@ public final class RewriteController {
         guard working.insert(id).inserted else { return }
         defer { working.remove(id) }
         errors[id] = nil
+        notices[id] = nil
 
         let request = RewriteRequest(item)
         do {
-            let result = try await makeRewriter().rewrite(request)
+            let rewriter = try makeRewriter()
+            var full = request
+            var notice: String?
+            do { full.work = try await Skimmer.skim(request) } catch {
+                notice = "Used only your note: \(error.localizedDescription)."
+            }
+            let result = try await rewriter.rewrite(full)
             guard item.modelContext != nil, !item.isDeleted, !item.isDone else { return }
             // An edit or move made while Claude was working wins.
             guard RewriteRequest(item) == request else {
@@ -33,6 +45,7 @@ public final class RewriteController {
                 return
             }
             item.apply(result)
+            notices[id] = notice
             try? item.modelContext?.save()
         } catch {
             errors[id] = error.localizedDescription

@@ -15,6 +15,7 @@ One model, `TodoItem`:
 - Text: `originalText`, `title`, `details`, `question`, `answers`
 - Undo: `previousTitle`, `previousDetails`
 - Group: `quadrantRaw`, `suggestedQuadrantRaw`
+- Attachment: `attachmentRaw`, a file path or web address
 - Dates: `createdAt`, `plannedFor`, `completedAt`, `rewrittenAt`
 
 A task is active while `completedAt` is nil. It is in Today when `plannedFor` is set, and left over when that day is before today.
@@ -33,8 +34,15 @@ Enums are stored as raw integers and filtered in memory, because SwiftData predi
 - Anthropic's terms allow ordinary individual use of a plan login, but not offering it to other people through an app. Sharing this app means switching to an API key first.
 - Anthropic plans to make `--bare` the default for `claude -p`, and that mode ignores the plan login. If rewrites start failing with a sign-in error after a Claude Code update, look there first.
 
+## Attachments
+- The app does the reading (`Skimmer`, `FolderSkim`, `WebSkim`). Claude has no tools and sees only the excerpt, at most 14,000 characters.
+- Codebases are listed with `git ls-files`, so ignored files stay out. Git runs read-only, with optional locks and fsmonitor off.
+- Matching: words from the note are looked up in paths and contents. Rare words and path matches score highest; the best six files are included as matching lines.
+- Limits: 4,000 files searched, about 6 seconds, 600 KB per web page.
+- Skipped: `.env`, key and credential files, dependencies, lock files, and links that lead outside the folder. Values that look like passwords or keys are removed from the excerpt. This is a best effort, not a guarantee.
+
 ## Privacy
-Tasks stay on the Mac. Rewriting sends only that task's text and dates to Claude.
+Tasks stay on the Mac. Rewriting sends that task's text and dates to Claude, plus the attachment excerpt if there is one.
 
 ## Limits
 - Not sandboxed, because it launches another program. It is for personal use, not the App Store.

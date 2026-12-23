@@ -59,6 +59,8 @@ public final class TodoItem {
     public var plannedFor: Date?
     public private(set) var completedAt: Date?
     public private(set) var rewrittenAt: Date?
+    /// A file path or web address. See `Attachment`.
+    public private(set) var attachmentRaw: String?
 
     public init(text: String, quadrant: Quadrant, now: Date = .now) {
         originalText = text
@@ -71,6 +73,9 @@ public final class TodoItem {
     public var suggestedQuadrant: Quadrant? { suggestedQuadrantRaw.flatMap(Quadrant.init(rawValue:)) }
     public var isDone: Bool { completedAt != nil }
     public var canUndoRewrite: Bool { previousTitle != nil }
+
+    public var attachment: Attachment? { Attachment(stored: attachmentRaw) }
+    public func attach(_ attachment: Attachment?) { attachmentRaw = attachment?.stored }
 
     public func move(to quadrant: Quadrant) {
         quadrantRaw = quadrant.rawValue

@@ -26,6 +26,14 @@ Tasks move between groups by dragging or from the task's menu.
 - On failure the task is unchanged and shows the reason with a retry.
 - If the task was edited while Claude was working, the user's edit wins.
 
+### Attachments
+- A task can have one attachment: a codebase or other folder, a file, or a website. Attach it by dropping it on the task, from the paperclip, or from Recent. Clicking its chip opens it.
+- When the user clicks Rewrite, the app skims the attachment and Claude uses it to name the specific thing meant, such as the file or function. The note still decides what the task is.
+- **Codebase:** code matching the note's words, branch, uncommitted files, latest commits, project file, README and layout.
+- **File:** the start of the text, plus lines matching the note. PDF and Word files work too.
+- **Website:** title, summary and start of the page. Pages behind a sign-in can't be read.
+- If it can't be read, the rewrite uses only the note and the task says so.
+
 ## 4. Today
 - Any active task can be added to Today with a button or by dragging it there. It also stays in its group.
 - Unfinished tasks from an earlier day appear as "Left over", with Keep and Put back.

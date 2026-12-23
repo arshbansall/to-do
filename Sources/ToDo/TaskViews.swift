@@ -13,6 +13,10 @@ struct TaskCard: View {
     @State private var editing = false
     @State private var confirmingDelete = false
     @State private var answer = ""
+    @State private var addingLink = false
+    @State private var link = ""
+    @State private var dropTargeted = false
+    @State private var openFailed = false
 
     private var working: Bool { rewrites.working.contains(item.id) }
 
@@ -31,6 +35,7 @@ struct TaskCard: View {
                     Text(item.details).font(.callout).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                if let attachment = item.attachment { chip(attachment) }
                 if !compact { followUps }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -40,14 +45,30 @@ struct TaskCard: View {
         .padding(10)
         .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.separator.opacity(hovering ? 1 : 0.5)))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.accentColor, lineWidth: dropTargeted ? 2 : 0))
         .onHover { hovering = $0 }
         .onTapGesture(count: 2) { editing = true }
         .contextMenu { menuItems }
         .draggable(item.id.uuidString)
+        // A file or link attaches to this task. Another task dropped here joins this card's group, or Today.
+        .onDrop(of: [.fileURL, .url, .utf8PlainText], isTargeted: $dropTargeted, perform: receiveDrop)
         .sheet(isPresented: $editing) { EditSheet(item: item) }
         .confirmationDialog("Delete \"\(item.title)\"?", isPresented: $confirmingDelete) {
             Button("Delete", role: .destructive) { context.delete(item); save() }
         } message: { Text("This can't be undone.") }
+    }
+
+    private func chip(_ attachment: Attachment) -> some View {
+        Button { open(attachment) } label: {
+            Label(attachment.name, systemImage: attachment.symbol).font(.caption).lineLimit(1).truncationMode(.middle)
+                .padding(.horizontal, 7).padding(.vertical, 3)
+                .background(.quaternary.opacity(0.6), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .help("Open \(attachment.stored)")
+        .alert("\(attachment.name) couldn't be opened", isPresented: $openFailed) {} message: {
+            Text("It may have been moved or deleted. You can attach it again from the task's menu.")
+        }
     }
 
     @ViewBuilder private var followUps: some View {
@@ -74,6 +95,12 @@ struct TaskCard: View {
             .controlSize(.small)
             .help("Claude thinks this fits \(suggested.name) better")
         }
+        if let notice = rewrites.notices[item.id] {
+            HStack(alignment: .top, spacing: 6) {
+                Text(notice).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Button("Dismiss") { rewrites.clearError(for: item) }.buttonStyle(.borderless).controlSize(.small)
+            }
+        }
         if let error = rewrites.errors[item.id] {
             HStack(alignment: .top, spacing: 6) {
                 Text(error).font(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
@@ -92,6 +119,14 @@ struct TaskCard: View {
                     .help("Rewrite with Claude")
                     .accessibilityLabel("Rewrite with Claude")
             }
+            if !compact && item.attachment == nil {
+                Menu { attachItems } label: { Image(systemName: "paperclip") }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .help("Attach the codebase, file or website this is about")
+                    .accessibilityLabel("Attach")
+            }
             Button { toggleToday() } label: {
                 Image(systemName: item.plannedFor == nil ? "sun.max" : "sun.max.fill")
                     .foregroundStyle(item.plannedFor == nil ? Color.secondary : .orange)
@@ -106,6 +141,31 @@ struct TaskCard: View {
         }
         .buttonStyle(.borderless)
         .foregroundStyle(.secondary)
+        .popover(isPresented: $addingLink) {
+            HStack {
+                TextField("Paste a web address", text: $link).textFieldStyle(.roundedBorder).frame(width: 260)
+                    .onSubmit { attachLink() }
+                Button("Attach") { attachLink() }.disabled(Attachment.webURL(link) == nil)
+            }
+            .padding(12)
+        }
+    }
+
+    @ViewBuilder private var attachItems: some View {
+        Button("File or folder…") { chooseFile() }
+        Button("Website…") {
+            let copied = NSPasteboard.general.string(forType: .string) ?? ""
+            link = copied.hasPrefix("http") && Attachment.webURL(copied) != nil ? copied : ""
+            addingLink = true
+        }
+        let recents = Preferences.recents
+        if !recents.isEmpty {
+            Section("Recent") {
+                ForEach(recents, id: \.stored) { recent in
+                    Button { attach(recent) } label: { Label(recent.name, systemImage: recent.symbol) }
+                }
+            }
+        }
     }
 
     @ViewBuilder private var menuItems: some View {
@@ -113,6 +173,8 @@ struct TaskCard: View {
         Button("Rewrite with Claude") { rewrite() }.disabled(working)
         if item.canUndoRewrite { Button("Undo rewrite") { item.undoRewrite(); save() } }
         Button(item.plannedFor == nil ? "Add to Today" : "Remove from Today") { toggleToday() }
+        Menu(item.attachment == nil ? "Attach" : "Change attachment") { attachItems }
+        if item.attachment != nil { Button("Remove attachment") { item.attach(nil); save() } }
         Menu("Move to") {
             ForEach(Quadrant.allCases.filter { $0 != item.quadrant }) { quadrant in
                 Button(quadrant.name) { withAnimation { item.move(to: quadrant); save() } }
@@ -129,12 +191,72 @@ struct TaskCard: View {
         withAnimation { item.plannedFor = item.plannedFor == nil ? .now : nil; save() }
     }
 
+    private func attach(_ attachment: Attachment) {
+        item.attach(attachment)
+        rewrites.clearError(for: item)
+        Preferences.remember(attachment)
+        save()
+    }
+
+    private func attachLink() {
+        guard let url = Attachment.webURL(link) else { return }
+        attach(.link(url))
+        addingLink = false
+    }
+
+    private func chooseFile() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = true
+        panel.prompt = "Attach"
+        panel.message = "Choose the codebase, folder or file this task is about."
+        if panel.runModal() == .OK, let url = panel.url, let attachment = Attachment(url: url) { attach(attachment) }
+    }
+
+    private func receiveDrop(_ providers: [NSItemProvider]) -> Bool {
+        if let provider = providers.first(where: { $0.canLoadObject(ofClass: URL.self) }) {
+            _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                guard let url, let attachment = Attachment(url: url) else { return }
+                Task { @MainActor in attach(attachment) }
+            }
+            return true
+        }
+        guard let provider = providers.first(where: { $0.canLoadObject(ofClass: String.self) }) else { return false }
+        _ = provider.loadObject(ofClass: String.self) { text, _ in
+            guard let id = text.flatMap(UUID.init(uuidString:)) else { return }
+            Task { @MainActor in receiveTask(id) }
+        }
+        return true
+    }
+
+    private func receiveTask(_ id: UUID) {
+        guard id != item.id,
+              let moved = try? context.fetch(FetchDescriptor<TodoItem>(predicate: #Predicate { $0.id == id })).first else { return }
+        withAnimation {
+            if compact { moved.plannedFor = .now } else { moved.move(to: item.quadrant) }
+            save()
+        }
+    }
+
+    private func open(_ attachment: Attachment) {
+        if !NSWorkspace.shared.open(attachment.url) { openFailed = true }
+    }
+
     private func sendAnswer() {
         guard !answer.trimmingCharacters(in: .whitespaces).isEmpty else { return }
         item.answer(answer)
         answer = ""
         save()
         rewrite()
+    }
+}
+
+extension Attachment {
+    var symbol: String {
+        switch self {
+        case .link: "link"
+        case .path: isFolder ? "folder" : "doc"
+        }
     }
 }
 

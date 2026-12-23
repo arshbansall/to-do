@@ -56,6 +56,17 @@ struct ToDoApp: App {
 enum Preferences {
     static let quadrant = "captureQuadrant"
     static let claudePath = "claudePath"
+    static let recentAttachments = "recentAttachments"
+
+    /// Remembers the last few attachments, since many tasks share one codebase.
+    static func remember(_ attachment: Attachment) {
+        let old = UserDefaults.standard.stringArray(forKey: recentAttachments) ?? []
+        UserDefaults.standard.set(Array(([attachment.stored] + old.filter { $0 != attachment.stored }).prefix(6)), forKey: recentAttachments)
+    }
+
+    static var recents: [Attachment] {
+        (UserDefaults.standard.stringArray(forKey: recentAttachments) ?? []).compactMap { Attachment(stored: $0) }
+    }
 
     static func claude() throws -> ClaudeCLI {
         let custom = UserDefaults.standard.string(forKey: claudePath) ?? ""

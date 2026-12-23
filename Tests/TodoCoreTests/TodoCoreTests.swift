@@ -128,6 +128,22 @@ final class TodoCoreTests: XCTestCase {
         XCTAssertEqual(item.question, "")
     }
 
+    func testAttachmentKinds() {
+        XCTAssertEqual(Attachment(stored: "/tmp/my app")?.name, "my app")
+        XCTAssertEqual(Attachment(url: URL(string: "https://www.example.com/a/b/c")!)?.name, "example.com/…/c")
+        XCTAssertEqual(Attachment.webURL("github.com/x")?.absoluteString, "https://github.com/x")
+        for bad in ["javascript:alert(1)", "ftp://a.com", "hello", "two words.com", ""] { XCTAssertNil(Attachment.webURL(bad), bad) }
+    }
+
+    func testMissingAttachmentStillRewrites() async {
+        let item = add("call bank"), result = clear
+        item.attach(.path(URL(fileURLWithPath: "/nope/gone")))
+        let controller = RewriteController { FakeRewriter(result: .success(result)) }
+        await controller.rewrite(item)
+        XCTAssertEqual(item.title, "Call the bank")
+        XCTAssertEqual(controller.notices[item.id], "Used only your note: gone isn't there any more.")
+    }
+
     func testParse() throws {
         let good = #"{"is_error":false,"result":"","structured_output":{"title":" T ","details":"D","question":"","group":"later"}}"#
         XCTAssertEqual(try ClaudeCLI.parse(Data(good.utf8)), Rewrite(title: "T", details: "D", quadrant: .later))
