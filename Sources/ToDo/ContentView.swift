@@ -47,7 +47,7 @@ struct ContentView: View {
 
     private func panel(_ quadrant: Quadrant) -> some View {
         QuadrantPanel(quadrant: quadrant, items: Lists.active(items, in: quadrant)) { ids in
-            for item in items where ids.contains(item.id.uuidString) { item.move(to: quadrant) }
+            for item in items where ids.contains(item.id.uuidString) { Lists.place(item, in: quadrant, among: items) }
             try? context.save()
         }
     }
@@ -118,7 +118,7 @@ struct QuadrantPanel: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
-                    LazyVStack(spacing: 6) { ForEach(items) { TaskCard(item: $0) } }
+                    LazyVStack(spacing: 0) { ForEach(items) { TaskCard(item: $0) } }
                         .padding([.horizontal, .bottom], 8)
                 }
             }

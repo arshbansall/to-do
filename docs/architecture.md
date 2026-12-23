@@ -16,6 +16,7 @@ One model, `TodoItem`:
 - Undo: `previousTitle`, `previousDetails`
 - Group: `quadrantRaw`, `suggestedQuadrantRaw`
 - Attachment: `attachmentRaw`, a file path or web address
+- Order: `position`, empty until the user rearranges a group; until then tasks sort by `createdAt`
 - Dates: `createdAt`, `plannedFor`, `completedAt`, `rewrittenAt`
 
 A task is active while `completedAt` is nil. It is in Today when `plannedFor` is set, and left over when that day is before today.

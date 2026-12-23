@@ -61,6 +61,8 @@ public final class TodoItem {
     public private(set) var rewrittenAt: Date?
     /// A file path or web address. See `Attachment`.
     public private(set) var attachmentRaw: String?
+    /// Set once the user rearranges a group. Until then, tasks sort by when they were added.
+    var position: Double?
 
     public init(text: String, quadrant: Quadrant, now: Date = .now) {
         originalText = text
@@ -74,6 +76,7 @@ public final class TodoItem {
     public var isDone: Bool { completedAt != nil }
     public var canUndoRewrite: Bool { previousTitle != nil }
 
+    var sortKey: Double { position ?? createdAt.timeIntervalSinceReferenceDate }
     public var attachment: Attachment? { Attachment(stored: attachmentRaw) }
     public func attach(_ attachment: Attachment?) { attachmentRaw = attachment?.stored }
 

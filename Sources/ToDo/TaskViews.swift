@@ -1,6 +1,7 @@
 import SwiftData
 import SwiftUI
 import TodoCore
+import UniformTypeIdentifiers
 
 @MainActor
 struct TaskCard: View {
@@ -15,7 +16,8 @@ struct TaskCard: View {
     @State private var answer = ""
     @State private var addingLink = false
     @State private var link = ""
-    @State private var dropTargeted = false
+    @State private var dropHint: CardDrop.Hint?
+    @State private var height: CGFloat = 0
     @State private var openFailed = false
 
     private var working: Bool { rewrites.working.contains(item.id) }
@@ -45,13 +47,21 @@ struct TaskCard: View {
         .padding(10)
         .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.separator.opacity(hovering ? 1 : 0.5)))
-        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.accentColor, lineWidth: dropTargeted ? 2 : 0))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.accentColor, lineWidth: dropHint == .attach ? 2 : 0))
         .onHover { hovering = $0 }
         .onTapGesture(count: 2) { editing = true }
         .contextMenu { menuItems }
         .draggable(item.id.uuidString)
-        // A file or link attaches to this task. Another task dropped here joins this card's group, or Today.
-        .onDrop(of: [.fileURL, .url, .utf8PlainText], isTargeted: $dropTargeted, perform: receiveDrop)
+        // The space around the card is part of its drop area, so there are no gaps between cards.
+        .padding(.vertical, compact ? 0 : 3)
+        .overlay(alignment: dropHint == .above ? .top : .bottom) {
+            if dropHint == .above || dropHint == .below { Capsule().fill(Color.accentColor).frame(height: 3) }
+        }
+        .background(GeometryReader { area in
+            Color.clear.onAppear { height = area.size.height }.onChange(of: area.size.height) { height = area.size.height }
+        })
+        .contentShape(Rectangle())
+        .onDrop(of: CardDrop.types, delegate: CardDrop(height: height, hint: $dropHint, perform: receiveDrop))
         .sheet(isPresented: $editing) { EditSheet(item: item) }
         .confirmationDialog("Delete \"\(item.title)\"?", isPresented: $confirmingDelete) {
             Button("Delete", role: .destructive) { context.delete(item); save() }
@@ -175,6 +185,10 @@ struct TaskCard: View {
         Button(item.plannedFor == nil ? "Add to Today" : "Remove from Today") { toggleToday() }
         Menu(item.attachment == nil ? "Attach" : "Change attachment") { attachItems }
         if item.attachment != nil { Button("Remove attachment") { item.attach(nil); save() } }
+        if !compact {
+            Button("Move up") { nudge(.above) }
+            Button("Move down") { nudge(.below) }
+        }
         Menu("Move to") {
             ForEach(Quadrant.allCases.filter { $0 != item.quadrant }) { quadrant in
                 Button(quadrant.name) { withAnimation { item.move(to: quadrant); save() } }
@@ -186,6 +200,11 @@ struct TaskCard: View {
 
     private func save() { try? context.save() }
     private func rewrite() { Task { await rewrites.rewrite(item) } }
+
+    private func nudge(_ side: Lists.Side) {
+        guard let all = try? context.fetch(FetchDescriptor<TodoItem>()) else { return }
+        withAnimation { Lists.nudge(item, side, among: all); save() }
+    }
 
     private func toggleToday() {
         withAnimation { item.plannedFor = item.plannedFor == nil ? .now : nil; save() }
@@ -213,7 +232,7 @@ struct TaskCard: View {
         if panel.runModal() == .OK, let url = panel.url, let attachment = Attachment(url: url) { attach(attachment) }
     }
 
-    private func receiveDrop(_ providers: [NSItemProvider]) -> Bool {
+    private func receiveDrop(_ providers: [NSItemProvider], side: Lists.Side) -> Bool {
         if let provider = providers.first(where: { $0.canLoadObject(ofClass: URL.self) }) {
             _ = provider.loadObject(ofClass: URL.self) { url, _ in
                 guard let url, let attachment = Attachment(url: url) else { return }
@@ -224,16 +243,16 @@ struct TaskCard: View {
         guard let provider = providers.first(where: { $0.canLoadObject(ofClass: String.self) }) else { return false }
         _ = provider.loadObject(ofClass: String.self) { text, _ in
             guard let id = text.flatMap(UUID.init(uuidString:)) else { return }
-            Task { @MainActor in receiveTask(id) }
+            Task { @MainActor in receiveTask(id, side: side) }
         }
         return true
     }
 
-    private func receiveTask(_ id: UUID) {
-        guard id != item.id,
-              let moved = try? context.fetch(FetchDescriptor<TodoItem>(predicate: #Predicate { $0.id == id })).first else { return }
+    private func receiveTask(_ id: UUID, side: Lists.Side) {
+        guard id != item.id, let all = try? context.fetch(FetchDescriptor<TodoItem>()),
+              let moved = all.first(where: { $0.id == id }) else { return }
         withAnimation {
-            if compact { moved.plannedFor = .now } else { moved.move(to: item.quadrant) }
+            if compact { moved.plannedFor = .now } else { Lists.place(moved, in: item.quadrant, side, item, among: all) }
             save()
         }
     }
@@ -248,6 +267,33 @@ struct TaskCard: View {
         answer = ""
         save()
         rewrite()
+    }
+}
+
+/// Follows a drag over a card to show what dropping would do.
+struct CardDrop: DropDelegate {
+    enum Hint { case attach, above, below }
+    static let types: [UTType] = [.fileURL, .url, .utf8PlainText]
+
+    let height: CGFloat
+    @Binding var hint: Hint?
+    let perform: ([NSItemProvider], Lists.Side) -> Bool
+
+    private func side(_ info: DropInfo) -> Lists.Side { info.location.y < height / 2 ? .above : .below }
+
+    func validateDrop(info: DropInfo) -> Bool { info.hasItemsConforming(to: Self.types) }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        let isAttachment = info.hasItemsConforming(to: [.fileURL, .url])
+        hint = isAttachment ? .attach : side(info) == .above ? .above : .below
+        return DropProposal(operation: isAttachment ? .copy : .move)
+    }
+
+    func dropExited(info: DropInfo) { hint = nil }
+
+    func performDrop(info: DropInfo) -> Bool {
+        hint = nil
+        return perform(info.itemProviders(for: Self.types), side(info))
     }
 }
 

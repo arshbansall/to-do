@@ -14,12 +14,12 @@ Every task is in exactly one group:
 3. **Quick**: urgent, not important.
 4. **Later**: not important or urgent, but still needs doing.
 
-Tasks move between groups by dragging or from the task's menu.
+Tasks move between groups by dragging or from the task's menu. Within a group they can be rearranged by dragging, or with Move up and Move down in the menu. New tasks go last.
 
 ## 3. Rewrite with Claude
 - Happens only when the user clicks: one button per task, and **Rewrite all** for every active task not yet rewritten.
 - Produces a clear title and a 1-2 sentence description. The description is left empty when the title already says everything.
-- Never invents facts. If something needed is missing, the task shows one short question. Answering it rewrites the task with the answer.
+- Never invents facts. If the note is too vague to act on, such as "make it faster", the task shows one short question. Answering it rewrites the task with the answer.
 - Relative days such as "fri" get a calendar date, based on the day the task was written.
 - If Claude thinks another group fits better, it suggests a move. It never moves a task itself.
 - The original words are always kept and can be viewed. The last rewrite can be undone.

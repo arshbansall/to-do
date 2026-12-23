@@ -114,4 +114,38 @@ final class SkimTests: XCTestCase {
             for try await line in group { print(line) }
         }
     }
+
+    /// Vague notes should get a question and clear ones shouldn't. Uses the real Claude login.
+    func testLiveQuestions() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["LIVE_CLAUDE"] == "1")
+        let cli = ClaudeCLI(executable: try XCTUnwrap(ClaudeCLI.locate()))
+        let container = try ModelContainer(for: TodoItem.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        defer { withExtendedLifetime(container) {} }
+        let project = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().path
+        let cases: [(String, String?, Bool)] = [
+            ("make it faster", project, true), ("clean this up", project, true), ("fix the bug", project, true),
+            ("fix that thing sam said", nil, true),
+            ("undo rewrite loses the question", project, false), ("pdf only reads first few pgs, want more", project, false),
+            ("write readme", project, false), ("learn piano", nil, false), ("dentist appt", nil, false), ("sort garage", nil, false),
+        ]
+        var wrong = 0
+        try await withThrowingTaskGroup(of: (String, Bool, Rewrite).self) { group in
+            for (note, place, shouldAsk) in cases {
+                let item = TodoItem(text: note, quadrant: .doNow)
+                item.attach(Attachment(stored: place))
+                let request = RewriteRequest(item)
+                group.addTask {
+                    var request = request
+                    request.work = try await Skimmer.skim(request)
+                    return (note, shouldAsk, try await cli.rewrite(request))
+                }
+            }
+            for try await (note, shouldAsk, result) in group {
+                let right = result.question.isEmpty != shouldAsk
+                if !right { wrong += 1 }
+                print("LIVE \(right ? "ok   " : "WRONG") \(note) -> \(result.title) | \(result.details) | \(result.question)")
+            }
+        }
+        XCTAssertLessThanOrEqual(wrong, 1)
+    }
 }

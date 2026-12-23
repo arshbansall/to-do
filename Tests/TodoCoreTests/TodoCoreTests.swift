@@ -128,6 +128,34 @@ final class TodoCoreTests: XCTestCase {
         XCTAssertEqual(item.question, "")
     }
 
+    func testRearranging() {
+        let now = Date.now
+        let a = add("a", now: now - 40), b = add("b", now: now - 30), c = add("c", now: now - 20), x = add("x", .later, now: now - 50)
+        var all = [c, x, a, b]
+        func order(_ quadrant: Quadrant = .doNow) -> String { Lists.active(all, in: quadrant).map(\.title).joined() }
+        XCTAssertEqual(order(), "abc")
+        Lists.place(c, in: .doNow, .above, a, among: all)
+        XCTAssertEqual(order(), "cab")
+        Lists.place(c, in: .doNow, .below, a, among: all)
+        XCTAssertEqual(order(), "acb")
+        Lists.place(a, in: .doNow, among: all)
+        XCTAssertEqual(order(), "cba", "dropping on empty space goes last")
+        Lists.place(b, in: .doNow, .above, b, among: all)
+        XCTAssertEqual(order(), "cba", "dropping on itself changes nothing")
+        Lists.nudge(a, .above, among: all)
+        XCTAssertEqual(order(), "cab")
+        Lists.nudge(c, .above, among: all)
+        Lists.nudge(b, .below, among: all)
+        XCTAssertEqual(order(), "cab", "the ends stay put")
+        Lists.place(x, in: .doNow, .above, a, among: all)
+        XCTAssertEqual(order(), "cxab")
+        XCTAssertEqual(order(.later), "")
+        all.append(add("n", now: now))
+        XCTAssertEqual(order(), "cxabn", "new tasks still go last")
+        for _ in 0..<500 { Lists.place(c, in: .doNow, .below, x, among: all); Lists.place(x, in: .doNow, .below, c, among: all) }
+        XCTAssertEqual(order(), "cxabn", "many moves don't run out of room")
+    }
+
     func testAttachmentKinds() {
         XCTAssertEqual(Attachment(stored: "/tmp/my app")?.name, "my app")
         XCTAssertEqual(Attachment(url: URL(string: "https://www.example.com/a/b/c")!)?.name, "example.com/…/c")

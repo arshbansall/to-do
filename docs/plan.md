@@ -12,6 +12,8 @@ Built in one pass, without a review stop between tasks.
 - [x] 8. Install in Applications
 
 - [x] 9. Attach a codebase, file or website and use it in rewrites
+- [x] 10. Rearrange tasks within a group
+- [x] 11. Ask a question when a note is too vague
 
 ## Next
 - [ ] Plan my day: Claude proposes a Today list from the active tasks and the time available; the user approves it
